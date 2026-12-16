@@ -1,0 +1,73 @@
+# Qwen3.8-27B baseline (Nov 22, user): eval_mlsbench_lite.toml (everything below this header is a verbatim copy)
+# with two changes for Qwen3.8's chat template and model card:
+# - presence_penalty = 0.0: the Qwen3.8-27B card's thinking-mode setting (temperature 1.0, top_p 0.95, top_k 20,
+#   min_p 0, presence_penalty 0); Qwen3.5's card recommended 1.5;
+# - preserve_thinking = false: Qwen3.8's template keeps every past turn's reasoning in context by default; off, as
+#   Qwen3.5 does, so contexts and compaction behave like the 3.5 runs. reasoning_effort stays at the default (xhigh).
+#
+# MLS-Bench-Lite, zero-shot (Oct 31): the untrained Qwen3.5-4B (later, trained checkpoints) on
+# MLS-Bench tasks through the time-aware harness (domains/mlsbench.py). MLS-Bench's own conditions,
+# decided with the user on Oct 28: each task's 5 h agent timeout as a real-time budget (u = real
+# elapsed time), λ = 0, no debug mode (a job is the official evaluation of the visible settings),
+# internet allowed. S is the official verifier's score over visible and hidden settings. The
+# environment otherwise matches rl_v4_base.toml's eval sources (clock line in every tool result,
+# Oct 26 clock fix, thinking off, compaction at 28k tokens), minus the fake clock: the agent's
+# `date` is real time here, as the budget is.
+#
+# Tasks are run in order of cost (user, Oct 28): CPU-only first at full concurrency, then 1-GPU
+# tasks, then 2-, 3- and 4-GPU tasks; set MLSBENCH_TASKS and MLSBENCH_MAX_GPUS per phase.
+#
+#   MLSBENCH_TASKS=ml-clustering-algorithm,... MLSBENCH_MAX_GPUS=0 MLSBENCH_GROUP_SIZE=2 \
+#   MLSBENCH_INFLIGHT=8 GRID_CONFIG=eval_mlsbench_lite.toml \
+#     scripts/time_aware/grid_eval.sh base-qwen35-4b base <out_dir> 0
+#
+# The rollout container is each task's own image (its /workspace is the agent's workspace), so
+# env.agent.runtime.image must stay unset: a config value would override the task's image.
+
+model = "Qwen/Qwen3.5-4B"
+group_size = 1
+
+[client]
+base_url = "${GRID_BASE_URL}"   # grid_eval.sh: http://localhost:$GRID_PORT/v1 unless set (a server in another sandbox)
+
+[concurrency]
+min_inflight = ${MLSBENCH_INFLIGHT}
+max_inflight = ${MLSBENCH_INFLIGHT}
+
+# Generation as in the MLS-Bench paper (Section 4.1): thinking on, a 10,000-token thinking budget,
+# the provider's default sampling, here the Qwen3.5 model card's thinking-mode settings for general
+# tasks. Output per call is the card's recommended 32,768 tokens; compaction only near the model's
+# 262,144-token window (the user, Nov 1: realistic settings; the training-time 4,096 tokens per call
+# cut off 46 calls in one Oct 31 rollout, and compaction at 28k ran ~90 times per rollout).
+[sampling]
+temperature = 1.0
+top_p = 0.95
+top_k = 20
+min_p = 0.0
+presence_penalty = 0.0
+max_completion_tokens = 32768
+thinking_token_budget = 10000
+
+[[source]]
+name = "mlsbench-lite"
+group_size = ${MLSBENCH_GROUP_SIZE}
+env.taskset.id = "time-aware"
+env.taskset.split = "eval"
+env.taskset.domains = "mlsbench"
+env.taskset.mlsbench_tasks = "${MLSBENCH_TASKS}"
+env.taskset.mlsbench_max_gpus = ${MLSBENCH_MAX_GPUS}
+env.taskset.mlsbench_budget_scale = ${MLSBENCH_BUDGET_SCALE}  # 1 = the task's own 5 h (the paper's); 0.2 and 2 = the 1 h and 10 h sweep arms
+env.taskset.clock_in_tool_results = true   # clock-everywhere, as in v4
+env.taskset.charge_open_gap = true
+env.taskset.prompt_mentions_thinking = ${MLSBENCH_THINKING}   # the Time Budget section says thinking takes time too (when on)
+env.agent.harness.id = "bash"
+env.agent.sampling.chat_template_kwargs = { enable_thinking = ${MLSBENCH_THINKING}, preserve_thinking = false }  # on (default), as in the paper; off for
+# adapters trained with thinking off and their base comparison (mlsbench_env.sh: MLSBENCH_THINKING)
+env.agent.harness.compaction.summarize_at_tokens = 200000   # 262k window: room for one 32k turn and the summary
+env.agent.harness.tool_timeout = ${MLSBENCH_ROLLOUT_TIMEOUT}   # a job is the official evaluation and can take hours; at
+                                         # the default 600 s the harness retried run_job up to 6 times (duplicate jobs) and then
+                                         # failed (Oct 31). 19800 s at the 5 h budget (mlsbench_env.sh: budget + 30 min)
+env.agent.runtime.type = "apptainer"
+# No turn cap (verifiers default): real time ends an episode and compaction bounds the context, as in
+# Harbor. A 3000-turn cap ended an optimization-multi-objective rollout at 1 h 39 m of 5 h (Oct 31).
+env.agent.timeout.rollout = ${MLSBENCH_ROLLOUT_TIMEOUT}   # budget + 30 min (19800 s at 5 h); held-out scoring runs after the rollout

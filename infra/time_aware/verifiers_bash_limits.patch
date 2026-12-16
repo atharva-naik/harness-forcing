@@ -1,0 +1,64 @@
+diff --git a/verifiers/v1/harnesses/utils/core.py b/verifiers/v1/harnesses/utils/core.py
+index 6b48d3b6f..0afdec6a8 100644
+--- a/verifiers/v1/harnesses/utils/core.py
++++ b/verifiers/v1/harnesses/utils/core.py
+@@ -4,6 +4,7 @@ import argparse
+ import asyncio
+ import json
+ import logging
++import os
+ import subprocess
+ import traceback
+ from contextlib import AsyncExitStack
+@@ -157,16 +158,43 @@ def run_search(query: str, api_key: str, num_results: int = 5) -> str:
+         return f"search failed ({e}). Try again or rephrase the query."
+ 
+ 
++# (MetaAutoResearcher patch) Resource caps for the agent's commands. capture_output kept every
++# byte a command printed in memory for up to an hour: one rollout's print loop grew this process
++# to ~900 GB and exhausted a shared node (babel-v5-24, 2026-10-26). Output now goes to a temp file
++# capped by RLIMIT_FSIZE (the command gets SIGXFSZ past it) and each command's address space is
++# capped by RLIMIT_AS. Both apply to the command and its children only.
++BASH_MAX_OUTPUT_BYTES = int(os.environ.get("VF_BASH_MAX_OUTPUT_BYTES", 64 * 2**20))
++BASH_MAX_MEMORY_BYTES = int(os.environ.get("VF_BASH_MAX_MEMORY_BYTES", 32 * 2**30))
++
++
++def _bash_limits() -> None:
++    import resource
++
++    resource.setrlimit(resource.RLIMIT_FSIZE, (BASH_MAX_OUTPUT_BYTES, BASH_MAX_OUTPUT_BYTES))
++    resource.setrlimit(resource.RLIMIT_AS, (BASH_MAX_MEMORY_BYTES, BASH_MAX_MEMORY_BYTES))
++
++
+ def run_bash(command: str) -> str:
++    import tempfile
++
+     try:
+-        result = subprocess.run(
+-            ["bash", "-c", command],
+-            capture_output=True,
+-            text=True,
+-            timeout=3600,
+-            check=False,
+-        )
+-        return result.stdout + result.stderr
++        with tempfile.TemporaryFile() as out:
++            try:
++                result = subprocess.run(
++                    ["bash", "-c", command],
++                    stdout=out,
++                    stderr=subprocess.STDOUT,
++                    timeout=3600,
++                    check=False,
++                    preexec_fn=_bash_limits,
++                )
++                note = ""
++                if result.returncode == -25 or out.tell() >= BASH_MAX_OUTPUT_BYTES:  # SIGXFSZ
++                    note = f"\n[output exceeded {BASH_MAX_OUTPUT_BYTES // 2**20} MB; the command was stopped]"
++            except subprocess.TimeoutExpired:
++                note = "\n[the command timed out after 3600 s]"
++            out.seek(0)
++            return out.read(BASH_MAX_OUTPUT_BYTES).decode(errors="replace") + note
+     except Exception as e:  # noqa: BLE001 - tool failures are returned to the model
+         return f"error: {e}"
+ 

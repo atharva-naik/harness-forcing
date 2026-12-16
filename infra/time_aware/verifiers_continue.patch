@@ -1,0 +1,33 @@
+--- a/verifiers/v1/harnesses/utils/core.py
++++ b/verifiers/v1/harnesses/utils/core.py
+@@ -164,6 +164,11 @@
+ # capped by RLIMIT_FSIZE (the command gets SIGXFSZ past it) and each command's address space is
+ # capped by RLIMIT_AS. Both apply to the command and its children only.
+ FLUSH_MARKER = "[[TA_FLUSH]]"  # (MetaAutoResearcher patch) see run_chat_loop
++# (MetaAutoResearcher patch) Harness Forcing: with TA_CONTINUE_ON_TEXT=<n> in the program env, a
++# text-only reply does not end the run (up to n times): the loop appends this user message and
++# continues. The task's interception hook rewrites it with the reason (e.g. submit not yet accepted).
++CONTINUE_MARKER = "[[TA_CONTINUE]] [harness] You ended your turn without a tool call; the episode continues."
++CONTINUE_MAX = int(os.environ.get("TA_CONTINUE_ON_TEXT", "0") or 0)
+ BASH_MAX_OUTPUT_BYTES = int(os.environ.get("VF_BASH_MAX_OUTPUT_BYTES", 64 * 2**20))
+ BASH_MAX_MEMORY_BYTES = int(os.environ.get("VF_BASH_MAX_MEMORY_BYTES", 32 * 2**30))
+ 
+@@ -392,6 +397,7 @@
+     tool_client: httpx.AsyncClient | None,
+ ) -> None:
+     """Run the tool-calling conversation until a text-only reply or context exhaustion."""
++    continues = 0
+     while True:
+         try:
+             completion, messages = await compactor.complete(messages)
+@@ -407,6 +413,10 @@
+         message = completion.choices[0].message
+         messages.append(message.model_dump(exclude_none=True))
+         if not message.tool_calls:
++            if continues < CONTINUE_MAX:  # (MetaAutoResearcher patch) see CONTINUE_MARKER
++                continues += 1
++                messages.append({"role": "user", "content": CONTINUE_MARKER})
++                continue
+             return
+         tool_result_tokens = 0
+         for call in message.tool_calls:

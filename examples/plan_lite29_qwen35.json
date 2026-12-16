@@ -1,0 +1,81 @@
+{
+ "_about": "The four Qwen3.5-27B conditions of the blog on the 29 MLS-Bench-Lite tasks (one rollout each). Adjust GPUs and paths to your machine.",
+ "state_dir": "/tmp/mar_rl/mlsbench/runs/plan_lite29",
+ "task_gpus": "2,3,4,5,6,7",
+ "mem_gb": 600,
+ "servers": {
+  "27b": {
+   "model": "Qwen/Qwen3.5-27B",
+   "lora": 1,
+   "tp": 2,
+   "gpus": "0,1",
+   "port": 8003
+  }
+ },
+ "tasks": [
+  "ai4bio-mutation-effect-prediction",
+  "ai4sci-inverse-diffusion-algo",
+  "ai4sci-pla-binding-affinity",
+  "causal-discovery-discrete",
+  "cv-3dgs-densification",
+  "cv-dbm-sampler",
+  "cv-pooling-aggregation",
+  "dl-activation-function",
+  "graph-generation",
+  "jepa-planning",
+  "llm-dllm-demask-strategy",
+  "llm-pretrain-optimizer",
+  "llm-ptq-algorithm",
+  "llm-qat-algorithm",
+  "llm-rl-importance-sampling",
+  "ml-clustering-algorithm",
+  "ml-dimensionality-reduction",
+  "mlsys-sparse-attention-inference",
+  "optimization-multi-objective",
+  "optimization-variance-reduction",
+  "quant-concept-drift",
+  "rl-value-discrete",
+  "robo-diffusion-guidance",
+  "robo-diffusion-policy",
+  "robo-humanoid-sim2real-algo",
+  "robomimic-bc-loss",
+  "security-membership-inference-defense",
+  "ts-exogenous-forecast",
+  "ts-imputation"
+ ],
+ "arms": [
+  {
+   "name": "plain",
+   "server": "27b",
+   "label": "plain-qwen35-27b-think",
+   "budget_scale": 1,
+   "out": "/tmp/mar_rl/mlsbench/runs/lite29_27b_plain",
+   "config": "eval_mlsbench_lite.toml"
+  },
+  {
+   "name": "tools",
+   "server": "27b",
+   "label": "tools-qwen35-27b-think",
+   "budget_scale": 1,
+   "out": "/tmp/mar_rl/mlsbench/runs/lite29_27b_tools",
+   "config": "eval_mlsbench_tools.toml"
+  },
+  {
+   "name": "forcing",
+   "server": "27b",
+   "label": "forcing-qwen35-27b-think",
+   "budget_scale": 1,
+   "out": "/tmp/mar_rl/mlsbench/runs/lite29_27b_forcing",
+   "config": "eval_mlsbench_forcing_v5e.toml"
+  },
+  {
+   "name": "student",
+   "server": "27b",
+   "label": "sft-qwen35-27b-think",
+   "adapter": "/path/to/student_adapter",
+   "budget_scale": 1,
+   "out": "/tmp/mar_rl/mlsbench/runs/lite29_27b_student",
+   "config": "eval_mlsbench_tools.toml"
+  }
+ ]
+}

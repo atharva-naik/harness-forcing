@@ -1,0 +1,109 @@
+# Tools offered, unforced (Nov 26, user: "the plain setting also has to have tools to be fair"): eval_mlsbench_forcing_v5d.toml with every
+# Harness Forcing trigger off. The agent has the same tools as under forcing (run_experiment, run_job(settings=...),
+# forecast, reflect, flush; flush restores the best valid evaluated workspace first, as under forcing) and the same
+# task prompt apart from the Working Schedule's rules: nothing forces a forecast, reflection or restart, there is no
+# plateau judge or idle review, early submits end the episode, duplicate evaluations are not refused, and a
+# text-only reply ends the episode as in the plain harness. Blog conditions: B (arms 1b/4b) and D (arm 3, the SFT
+# student). eval_mlsbench_forcing_v5d.toml header follows.
+# Harness Forcing v5d (Nov 22, user): v5 (v5c's switches, eval_mlsbench_forcing_v5.toml, below verbatim except the lines
+# marked v5d) plus
+# - judge v2: the judge's INPUT is only the approach since the last restart (scores, best), without long blobs;
+#   instructions, review start and the agent's prompt unchanged (force_judge_since_restart);
+# - forecast first by resampling: a full evaluation requested without a forecast is discarded with its turn and the
+#   model is asked again forcing forecast; it then decides its next action itself (force_forecast_resample,
+#   infra/time_aware/verifiers_resample.patch);
+# - text-only replies resampled with a tool call required instead of continuation messages (TA_RESAMPLE_ON_TEXT), so
+#   no user message is inserted mid-segment.
+# Harness Forcing v5 (Nov 21): eval_mlsbench_forcing.toml (v4) with the full budget used (lambda = 0), an idle review,
+# more restarts and no cap on continuations; no forks (user). v4 header follows.
+# Harness Forcing POC (Nov 19): eval_mlsbench_lite.toml (everything below its header is a verbatim
+# copy) plus the forcing switches at the end. Design: docs/time_aware/HARNESS_FORCING.md. The
+# switch values are hand-set and meant to be tuned on the POC tasks (deliberately overfit first).
+# Arm A (baseline) is eval_mlsbench_lite.toml itself.
+#
+#   MLSBENCH_TASKS=<the 10 POC tasks> GRID_MODEL=Qwen/Qwen3.5-27B GRID_TP=2 \
+#   GRID_CONFIG=eval_mlsbench_forcing.toml scripts/time_aware/grid_eval.sh forcing-qwen35-27b base <out_dir> 0
+#
+
+model = "Qwen/Qwen3.5-4B"
+group_size = 1
+
+[client]
+base_url = "${GRID_BASE_URL}"   # grid_eval.sh: http://localhost:$GRID_PORT/v1 unless set (a server in another sandbox)
+
+[concurrency]
+min_inflight = ${MLSBENCH_INFLIGHT}
+max_inflight = ${MLSBENCH_INFLIGHT}
+
+# Generation as in the MLS-Bench paper (Section 4.1): thinking on, a 10,000-token thinking budget,
+# the provider's default sampling, here the Qwen3.5 model card's thinking-mode settings for general
+# tasks. Output per call is the card's recommended 32,768 tokens; compaction only near the model's
+# 262,144-token window (the user, Nov 1: realistic settings; the training-time 4,096 tokens per call
+# cut off 46 calls in one Oct 31 rollout, and compaction at 28k ran ~90 times per rollout).
+[sampling]
+temperature = 1.0
+top_p = 0.95
+top_k = 20
+min_p = 0.0
+presence_penalty = 1.5
+max_completion_tokens = 32768
+thinking_token_budget = 10000
+
+[[source]]
+name = "mlsbench-lite"
+group_size = ${MLSBENCH_GROUP_SIZE}
+env.taskset.id = "time-aware"
+env.taskset.split = "eval"
+env.taskset.domains = "mlsbench"
+env.taskset.mlsbench_tasks = "${MLSBENCH_TASKS}"
+env.taskset.mlsbench_max_gpus = ${MLSBENCH_MAX_GPUS}
+env.taskset.mlsbench_budget_scale = ${MLSBENCH_BUDGET_SCALE}  # 1 = the task's own 5 h (the paper's); 0.2 and 2 = the 1 h and 10 h sweep arms
+env.taskset.clock_in_tool_results = true   # clock-everywhere, as in v4
+env.taskset.charge_open_gap = true
+env.taskset.prompt_mentions_thinking = ${MLSBENCH_THINKING}   # the Time Budget section says thinking takes time too (when on)
+env.agent.harness.id = "bash"
+env.agent.sampling.chat_template_kwargs = { enable_thinking = ${MLSBENCH_THINKING} }  # on (default), as in the paper; off for
+# adapters trained with thinking off and their base comparison (mlsbench_env.sh: MLSBENCH_THINKING)
+env.agent.harness.compaction.summarize_at_tokens = 200000   # 262k window: room for one 32k turn and the summary
+env.agent.harness.tool_timeout = ${MLSBENCH_ROLLOUT_TIMEOUT}   # a job is the official evaluation and can take hours; at
+                                         # the default 600 s the harness retried run_job up to 6 times (duplicate jobs) and then
+                                         # failed (Oct 31). 19800 s at the 5 h budget (mlsbench_env.sh: budget + 30 min)
+env.agent.runtime.type = "apptainer"
+# No turn cap (verifiers default): real time ends an episode and compaction bounds the context, as in
+# Harbor. A 3000-turn cap ended an optimization-multi-objective rollout at 1 h 39 m of 5 h (Oct 31).
+env.agent.timeout.rollout = ${MLSBENCH_ROLLOUT_TIMEOUT}   # budget + 30 min (19800 s at 5 h); held-out scoring runs after the rollout
+# ---- Harness Forcing switches (TimeToolsConfig; time_aware/forcing.py)
+env.taskset.tools.experiment_tool = true          # run_experiment: small-scale runs the agent designs
+env.taskset.tools.settings_subset = true          # run_job(settings=[...]): official eval of chosen visible settings
+env.taskset.tools.forecast_ledger = true          # forecast returns the ledger + implied durations; graded after the eval
+env.taskset.tools.force_forecast_live = false   # tools-offered: off
+env.taskset.tools.force_reflect_live = false   # tools-offered: off
+env.taskset.tools.force_flush_live = false   # tools-offered: off
+env.taskset.tools.force_flush_restore_best = true   # v5 (user): a flush restores the best valid evaluated workspace unless the current one scored higher
+env.taskset.tools.force_submit_min_evals = 0      # v5: the only submit condition is force_submit_at_end
+env.taskset.tools.force_submit_min_frac = 0.0     # no time condition: the Nov 20 smoke run waited an 80% gate out with sleep
+env.taskset.tools.force_submit_after_plateaus = 0
+env.taskset.tools.force_submit_at_end = false   # tools-offered: off
+env.taskset.tools.force_hide_submit = false      # off (user, Nov 21): submit stays a normal tool; force_submit_at_end intercepts early submits
+env.taskset.tools.force_status = false            # v5: no status lines (harness text the student never sees); .taskkit/best/ kept
+env.taskset.tools.force_eval_nudge_frac = 0.0     # v5: no reminder text (the idle review covers waiting)
+env.taskset.tools.force_judge = false   # tools-offered: off
+                                                  # reviews the last 3 evals (5 turns before each, code diffs, scores); agent + clock paused
+env.taskset.tools.force_judge_idle_minutes = 0   # tools-offered: off
+env.taskset.tools.force_judge_since_restart = false   # tools-offered: off
+env.taskset.tools.force_forecast_resample = false   # tools-offered: off
+env.taskset.tools.judge_base_url = "${GRID_BASE_URL}"   # the policy model's own server; judge_model empty = its base model
+env.taskset.tools.force_flush_same_outcome = 0    # score-tolerance rule off: a fixed tolerance does not carry across metrics
+env.taskset.tools.force_flush_after_evals = 0   # tools-offered: off
+env.taskset.tools.force_flush_min_minutes = 0     # no time condition
+env.taskset.tools.force_flush_max = 0   # tools-offered: off
+env.taskset.tools.force_flush_grace = 2
+env.taskset.tools.force_finalize = false          # v5: no finalize text; submit appears at the end and the deadline auto-submits the best
+env.taskset.tools.force_dedupe_evals = false   # tools-offered: off
+# A text-only reply does not end the episode (up to 20 times; infra/time_aware/verifiers_continue.patch): the
+# harness continues with the reason (Nov 20: an optimization-multi-objective rollout ended this way at 33 min of 5 h,
+# bypassing the submit gate).
+# (no harness env: a text-only reply ends the episode, as in the plain harness)
+# ---- tools-offered arm: flush and reflect advertised without forcing (time_tools.py offer_flush, reflect_tool)
+env.taskset.tools.offer_flush = true
+env.taskset.tools.reflect_tool = true

@@ -1,0 +1,126 @@
+diff --git a/verifiers/v1/harnesses/utils/compaction.py b/verifiers/v1/harnesses/utils/compaction.py
+index c352c6847..44f87cdb8 100644
+--- a/verifiers/v1/harnesses/utils/compaction.py
++++ b/verifiers/v1/harnesses/utils/compaction.py
+@@ -1,5 +1,6 @@
+ """Tool-output bounding and context compaction for bundled chat programs."""
+ 
++import os
+ from typing import TYPE_CHECKING
+ 
+ from openai import APIError, APIStatusError, AsyncOpenAI
+@@ -116,6 +117,31 @@ def compactable(messages: list[dict]) -> bool:
+     )
+ 
+ 
++SUMMARY_TAIL_TOOL_BYTES = int(os.environ.get("VF_SUMMARY_TAIL_TOOL_BYTES", 8_000))
++
++
++def shrink_trailing_tool_results(messages: list[dict], total_bytes: int) -> list[dict]:
++    """(MetaAutoResearcher patch) Truncate the tool results after the last assistant message so
++    that together they take at most `total_bytes` (head and tail of each are kept)."""
++    last = max((i for i, m in enumerate(messages) if m.get("role") == "assistant"), default=-1)
++    tail = [i for i in range(last + 1, len(messages)) if messages[i].get("role") == "tool"
++            and isinstance(messages[i].get("content"), str)]
++    if not tail:
++        return messages
++    share = max(1_000, total_bytes // len(tail))
++    out = list(messages)
++    for i in tail:
++        content = out[i]["content"]
++        data = content.encode("utf-8")
++        if len(data) > share:
++            keep = share // 2
++            content = (data[:keep].decode("utf-8", errors="ignore")
++                       + f"\n[... {len(data) - 2 * keep} bytes truncated for the summary request ...]\n"
++                       + data[-keep:].decode("utf-8", errors="ignore"))
++            out[i] = {**out[i], "content": content}
++    return out
++
++
+ def bound_tool_message(message: dict) -> dict:
+     """Bound a tool message before it enters the conversation - rewrites included."""
+     content = message.get("content")
+@@ -162,6 +188,7 @@ class Compactor:
+         self.enabled = enabled
+         self.threshold = threshold
+         self.compacted = False
++        self.task: str | None = None
+         self.last_good = 0
+         """Message count of the newest state that passed a threshold check - by
+         definition a state with a full reserve of room, so a checkpoint over it fits."""
+@@ -221,7 +248,12 @@ class Compactor:
+         # full reserve of room, so it fits); an empty or tool-calling reply is
+         # resampled. Reasoning is never part of the summary.
+         system = [message for message in messages if message.get("role") == "system"]
+-        base = messages
++        # (MetaAutoResearcher patch) The summary request carries the whole context, including
++        # the last turn's tool results (up to TOOL_OUTPUT_MAX_BYTES each), plus the summary
++        # itself: branches reached ~46k tokens and overran the trainer's sequence length, cutting
++        # the trained summary. Shrink the trailing tool results so the request stays within
++        # threshold + one turn + SUMMARY_TAIL_TOOL_BYTES + the summary.
++        base = shrink_trailing_tool_results(messages, SUMMARY_TAIL_TOOL_BYTES)
+         for _ in range(COMPACTION_ATTEMPTS):
+             checkpoint = [
+                 *base,
+@@ -245,12 +277,55 @@ class Compactor:
+             # counts, so a reply that lives entirely in the reasoning channel
+             # is resampled like an empty one.
+             text = (message.content or "").strip()
+-            if not message.tool_calls and text:
++            # Small policies may attach a tool call to the summary even under
++            # tool_choice="none" (a token-level renderer path cannot enforce it):
++            # keep the text and drop the call rather than resampling.
++            if text:
+                 framed = POST_COMPACTION_FRAMING + "\n\n" + text
+-                rebuilt = [*system, {"role": "user", "content": framed}]
++                # Keep the original task statement (it carries the time budget and
++                # scoring rule) instead of trusting the summary to restate it.
++                rebuilt = [*system, self.with_task(messages, framed)]
+                 self.note_good(rebuilt)
+                 self.compacted = True
+                 return rebuilt
+-        raise CompactionFailed(
+-            f"no usable summary after {COMPACTION_ATTEMPTS} attempts"
+-        )
++        # No usable summary: degrade to truncation instead of failing the rollout.
++        # Raising here dropped the longest (most time-using) rollouts from the training batch.
++        return self.truncate(messages)
++
++    def with_task(self, messages: list[dict], text: str) -> dict:
++        """One user message: the original task, then `text`. The task is captured at the
++        first compaction, so repeated compactions do not nest earlier summaries."""
++        if self.task is None:
++            first_user = next((m for m in messages if m.get("role") == "user"), None)
++            content = first_user.get("content") if first_user else None
++            self.task = content if isinstance(content, str) else ""
++        return {"role": "user", "content": f"{self.task}\n\n{text}" if self.task else text}
++
++    def truncate(self, messages: list[dict]) -> list[dict]:
++        """Deterministic fallback: system + task + note + the most recent turns that fit
++        in half the threshold. The kept tail starts at an assistant message so no tool
++        result is orphaned from its call."""
++        import json as _json
++
++        system = [m for m in messages if m.get("role") == "system"]
++        first_user = next((m for m in messages if m.get("role") == "user"), None)
++        budget = (self.threshold or 0) // 2
++        tail: list[dict] = []
++        used = 0
++        for m in reversed(messages):
++            if m is first_user or m.get("role") == "system":
++                break
++            cost = estimated_tokens(_json.dumps(m, default=str))
++            if tail and used + cost > budget:
++                break
++            tail.insert(0, m)
++            used += cost
++        while tail and tail[0].get("role") != "assistant":
++            tail.pop(0)
++        note = ("[The conversation was too long and an automatic summary was unavailable. "
++                "Earlier turns were removed; the most recent turns follow. Re-read any files "
++                "you need, and check the time left before continuing.]")
++        rebuilt = [*system, self.with_task(messages, note), *tail]
++        self.note_good(rebuilt)
++        self.compacted = True
++        return rebuilt

@@ -1,0 +1,108 @@
+diff -ru a/verifiers/v1/harnesses/utils/core.py b/verifiers/v1/harnesses/utils/core.py
+--- a/verifiers/v1/harnesses/utils/core.py	2026-11-22 12:22:06
++++ b/verifiers/v1/harnesses/utils/core.py	2026-11-22 17:28:24
+@@ -199,6 +199,48 @@
+     match = next((n for n in names if n == name), None) or next(
+         (n for n in names if n.endswith("__" + name) or n.endswith("_" + name) or n.endswith("." + name)), None)
+     return {"type": "function", "function": {"name": match}} if match else None
++# (MetaAutoResearcher patch) Harness Forcing by resampling (user, Nov 22). A tool result of a turn's FIRST call
++# containing [[TA_RESAMPLE:<name>]] makes the harness discard that whole turn (none of its other calls has run) and ask
++# the model again from the same context with tool_choice=<name>; e.g. a full evaluation requested without a forecast is
++# discarded and the model is asked for its forecast first, then decides its next action itself. On a later call of a
++# turn (earlier calls already ran) the marker is only removed (the toolset's fallback applies). With
++# TA_RESAMPLE_ON_TEXT=<n>, a text-only reply is discarded and the model is asked again (up to n times in a row; then the
++# continuation message, if TA_CONTINUE_ON_TEXT) instead of a continuation message. Discarded turns never enter the conversation, so the context
++# stays append-only. (tool_choice="required" is never used: vLLM's streaming parser for it crashes with "pop from
++# empty list", Nov 22; a text-only reply is simply sampled again.)
++RESAMPLE_PREFIX = "[[TA_RESAMPLE:"
++RESAMPLE_ON_TEXT = int(os.environ.get("TA_RESAMPLE_ON_TEXT", "0") or 0)
++
++
++def _resample_target(content) -> str | None:
++    """The tool named by a resample marker in a tool result, or None."""
++    if not isinstance(content, str) or RESAMPLE_PREFIX not in content:
++        return None
++    i = content.index(RESAMPLE_PREFIX)
++    j = content.find("]]", i)
++    return content[i + len(RESAMPLE_PREFIX):j] if j > i else None
++
++
++def _strip_resample(content: str) -> str:
++    while RESAMPLE_PREFIX in content:
++        i = content.index(RESAMPLE_PREFIX)
++        j = content.find("]]", i)
++        if j < 0:
++            break
++        content = (content[:i] + content[j + 2:]).rstrip()
++    return content
++
++
++def _tool_choice_named(name: str | None, tools: list[dict] | None) -> dict | None:
++    """tool_choice for a tool by its bare name (MCP tools may carry a server prefix)."""
++    if not name:
++        return None
++    names = [t.get("function", {}).get("name", "") for t in tools or []]
++    match = next((n for n in names if n == name), None) or next(
++        (n for n in names if n.endswith("__" + name) or n.endswith("_" + name) or n.endswith("." + name)), None)
++    return {"type": "function", "function": {"name": match}} if match else None
++
++
+ BASH_MAX_OUTPUT_BYTES = int(os.environ.get("VF_BASH_MAX_OUTPUT_BYTES", 64 * 2**20))
+ BASH_MAX_MEMORY_BYTES = int(os.environ.get("VF_BASH_MAX_MEMORY_BYTES", 32 * 2**30))
+ 
+@@ -428,9 +470,13 @@
+ ) -> None:
+     """Run the tool-calling conversation until a text-only reply or context exhaustion."""
+     continues = 0
++    resample_choice = None   # (MetaAutoResearcher patch) tool_choice for a discarded, resampled turn
++    text_resamples = 0
+     while True:
+         try:
+             forced = _forced_tool(messages, compactor.tools)  # (MetaAutoResearcher patch)
++            if resample_choice is not None:  # (MetaAutoResearcher patch) see RESAMPLE_PREFIX
++                forced, resample_choice = resample_choice, None
+             completion, messages = await compactor.complete(messages, tool_choice=forced)
+         except APIStatusError as error:
+             # Without compaction (off, or on with no discoverable window to compact
+@@ -444,13 +490,19 @@
+         message = completion.choices[0].message
+         messages.append(message.model_dump(exclude_none=True))
+         if not message.tool_calls:
++            if text_resamples < RESAMPLE_ON_TEXT:  # (MetaAutoResearcher patch) see RESAMPLE_PREFIX
++                text_resamples += 1
++                messages.pop()   # discard the text-only reply and ask again (a fresh sample, tool_choice unchanged:
++                continue         # vLLM's streaming parser for tool_choice="required" crashes, Nov 22)
+             if continues < CONTINUE_MAX:  # (MetaAutoResearcher patch) see CONTINUE_MARKER
+                 continues += 1
+                 messages.append({"role": "user", "content": CONTINUE_MARKER})
+                 continue
+             return
++        text_resamples = 0
+         tool_result_tokens = 0
+-        for call in message.tool_calls:
++        resampled = False
++        for idx, call in enumerate(message.tool_calls):
+             name = call.function.name
+             tool_message = {
+                 "role": "tool",
+@@ -501,10 +553,20 @@
+                 else:
+                     content = f"error: unknown tool {name!r}"
+             tool_message["content"] = content
++            target = _resample_target(content)  # (MetaAutoResearcher patch) see RESAMPLE_PREFIX
++            if target is not None:
++                if idx == 0 and messages and messages[-1].get("role") == "assistant":
++                    messages.pop()   # discard the whole turn: none of its other calls has run
++                    resample_choice = _tool_choice_named(target, compactor.tools)
++                    resampled = True
++                    break
++                tool_message["content"] = content = _strip_resample(content)
+             # Results are rewritten at the model boundary, not here.
+             tool_message = bound_tool_message(tool_message)
+             messages.append(tool_message)
+             tool_result_tokens += estimated_tokens(str(tool_message["content"]))
++        if resampled:  # (MetaAutoResearcher patch) the turn was discarded; ask again
++            continue
+         # (MetaAutoResearcher patch) Agent-initiated flush: a tool whose result starts with
+         # FLUSH_MARKER asks the harness to drop the conversation and continue from the system
+         # prompt plus the original task and the tool's text (the agent's summary and a state

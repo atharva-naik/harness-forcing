@@ -1,0 +1,40 @@
+diff --git a/src/prime_rl/trainer/model.py b/src/prime_rl/trainer/model.py
+index 5cc9a3e..fa2a737 100644
+--- a/src/prime_rl/trainer/model.py
++++ b/src/prime_rl/trainer/model.py
+@@ -771,6 +771,18 @@ def load_dcp_from_hf(model: nn.Module, config: ModelConfig, parallel_dims: Paral
+     )
+     write_back_loaded_packed_parameters(model, state_dict)
+ 
++    # Tied embeddings: lm_head.weight was popped above and never loaded. Models whose tie
++    # does not survive `to_empty` (e.g. Qwen3.5, built on meta then materialised) would keep
++    # a zero head -- uniform logits, zero gradients. Copy the loaded embedding into the head.
++    # (Exactly equivalent to a tie when the base is frozen, as with LoRA.)
++    if model.config.tie_word_embeddings:
++        lm_head = getattr(model, "lm_head", None)
++        embed = model.get_input_embeddings() if hasattr(model, "get_input_embeddings") else None
++        if lm_head is not None and embed is not None and lm_head.weight is not embed.weight:
++            with torch.no_grad():
++                lm_head.weight.copy_(embed.weight)
++            logger.warning("Copied input embeddings into lm_head (tied weights did not survive materialisation)")
++
+     lora_modules = [m for m in model.modules() if hasattr(m, "_init_lora_parameters")]
+     if lora_modules:
+         generator: torch.Generator | None = None
+diff --git a/src/prime_rl/trainer/models/qwen3_5/modeling_qwen3_5.py b/src/prime_rl/trainer/models/qwen3_5/modeling_qwen3_5.py
+index ab26941..454b42d 100644
+--- a/src/prime_rl/trainer/models/qwen3_5/modeling_qwen3_5.py
++++ b/src/prime_rl/trainer/models/qwen3_5/modeling_qwen3_5.py
+@@ -321,6 +321,12 @@ class Qwen3_5ForCausalLM(Qwen3_5PreTrainedModel):
+ 
+         self.supports_packed_multimodal_training = self.is_vlm
+         self.lm_head = VanillaOutputLinear(text_config.hidden_size, text_config.vocab_size)
++        # Tie the output layer to the input embedding when the checkpoint says so (Qwen3.5-4B
++        # and other small checkpoints do). The loader skips lm_head.weight for tied models, so
++        # without this the head stays at zeros: uniform logits (entropy = ln(vocab)), zero
++        # gradients, and a broadcast that makes vLLM emit token 0 ('!') for everything.
++        if getattr(config, "tie_word_embeddings", False) or getattr(text_config, "tie_word_embeddings", False):
++            self.lm_head.weight = self.get_input_embeddings().weight
+ 
+     def get_input_embeddings(self) -> nn.Embedding:
+         return self.model.get_input_embeddings()

@@ -1,0 +1,123 @@
+{
+ "_about": "Scheduling estimates for lite_plan.py, not results. scoring_h: MLS-Bench's leaderboard full-evaluation wall time of the task's baselines (null: unknown); time_used_frac_4b_5h: the untrained Qwen3.5-4B's time used at 5 h (docs/time_aware/mlsbench_lite_qwen35_4b.csv).",
+ "ai4bio-mutation-effect-prediction": {
+  "scoring_h": 0.08,
+  "time_used_frac_4b_5h": 0.012
+ },
+ "ai4sci-inverse-diffusion-algo": {
+  "scoring_h": 1.39,
+  "time_used_frac_4b_5h": 1.0
+ },
+ "ai4sci-pla-binding-affinity": {
+  "scoring_h": 0.37,
+  "time_used_frac_4b_5h": 0.021
+ },
+ "causal-discovery-discrete": {
+  "scoring_h": 2.33,
+  "time_used_frac_4b_5h": 0.297
+ },
+ "cv-3dgs-densification": {
+  "scoring_h": null,
+  "time_used_frac_4b_5h": 0.012
+ },
+ "cv-dbm-sampler": {
+  "scoring_h": 0.08,
+  "time_used_frac_4b_5h": 0.031
+ },
+ "cv-pooling-aggregation": {
+  "scoring_h": 2.02,
+  "time_used_frac_4b_5h": 0.561
+ },
+ "cv-vae-loss": {
+  "scoring_h": null,
+  "time_used_frac_4b_5h": null
+ },
+ "dl-activation-function": {
+  "scoring_h": 1.05,
+  "time_used_frac_4b_5h": 1.0
+ },
+ "graph-generation": {
+  "scoring_h": 0.04,
+  "time_used_frac_4b_5h": 0.068
+ },
+ "jepa-planning": {
+  "scoring_h": null,
+  "time_used_frac_4b_5h": 0.074
+ },
+ "llm-dllm-demask-strategy": {
+  "scoring_h": 2.57,
+  "time_used_frac_4b_5h": 0.453
+ },
+ "llm-pretrain-optimizer": {
+  "scoring_h": 5.92,
+  "time_used_frac_4b_5h": 0.08
+ },
+ "llm-ptq-algorithm": {
+  "scoring_h": 0.15,
+  "time_used_frac_4b_5h": 0.078
+ },
+ "llm-qat-algorithm": {
+  "scoring_h": 2.55,
+  "time_used_frac_4b_5h": 0.097
+ },
+ "llm-rl-importance-sampling": {
+  "scoring_h": 11.21,
+  "time_used_frac_4b_5h": 0.035
+ },
+ "ml-clustering-algorithm": {
+  "scoring_h": 0.0,
+  "time_used_frac_4b_5h": 0.217
+ },
+ "ml-dimensionality-reduction": {
+  "scoring_h": null,
+  "time_used_frac_4b_5h": 0.083
+ },
+ "mlsys-sparse-attention-inference": {
+  "scoring_h": 2.31,
+  "time_used_frac_4b_5h": 0.243
+ },
+ "optimization-multi-objective": {
+  "scoring_h": 0.0,
+  "time_used_frac_4b_5h": 0.032
+ },
+ "optimization-variance-reduction": {
+  "scoring_h": 0.07,
+  "time_used_frac_4b_5h": 0.134
+ },
+ "quant-concept-drift": {
+  "scoring_h": 1.04,
+  "time_used_frac_4b_5h": 0.01
+ },
+ "rl-value-discrete": {
+  "scoring_h": 3.18,
+  "time_used_frac_4b_5h": 0.086
+ },
+ "robo-diffusion-guidance": {
+  "scoring_h": 2.22,
+  "time_used_frac_4b_5h": 0.007
+ },
+ "robo-diffusion-policy": {
+  "scoring_h": 4.84,
+  "time_used_frac_4b_5h": 0.015
+ },
+ "robo-humanoid-sim2real-algo": {
+  "scoring_h": 3.46,
+  "time_used_frac_4b_5h": 0.022
+ },
+ "robomimic-bc-loss": {
+  "scoring_h": 11.9,
+  "time_used_frac_4b_5h": 0.07
+ },
+ "security-membership-inference-defense": {
+  "scoring_h": 0.69,
+  "time_used_frac_4b_5h": 1.0
+ },
+ "ts-exogenous-forecast": {
+  "scoring_h": 0.24,
+  "time_used_frac_4b_5h": 0.043
+ },
+ "ts-imputation": {
+  "scoring_h": null,
+  "time_used_frac_4b_5h": 0.024
+ }
+}

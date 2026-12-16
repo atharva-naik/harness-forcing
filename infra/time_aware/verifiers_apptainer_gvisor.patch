@@ -1,0 +1,35 @@
+diff --git a/verifiers/v1/runtimes/apptainer.py b/verifiers/v1/runtimes/apptainer.py
+index 783d02b06..87880002c 100644
+--- a/verifiers/v1/runtimes/apptainer.py
++++ b/verifiers/v1/runtimes/apptainer.py
+@@ -3,6 +3,7 @@
+ import asyncio
+ import contextlib
+ import hashlib
++import os
+ import logging
+ import shutil
+ import subprocess
+@@ -154,7 +155,10 @@ class ApptainerRuntime(ContainerRuntime):
+             # A contained /tmp and $HOME live in tmpfs unless a workdir backs them.
+             "--workdir",
+             str(self._dir / "session"),
+-            "--writable-tmpfs",
++            # --writable-tmpfs needs overlayfs. Where the host cannot mount it (gVisor),
++            # VF_APPTAINER_WRITABLE_TMPFS=0 drops it: the image is then read-only apart
++            # from the workdir bind and the contained /tmp and $HOME.
++            *([] if os.environ.get("VF_APPTAINER_WRITABLE_TMPFS") == "0" else ["--writable-tmpfs"]),
+             "--bind",
+             f"{self._dir / 'workspace'}:{self.config.workdir}",
+             *limits,
+@@ -174,7 +178,9 @@ class ApptainerRuntime(ContainerRuntime):
+         """The SIF to run: a local file as is, else the reference pulled once into the
+         cache, like a container engine keeping a pulled image."""
+         local = Path(self.config.image).expanduser()
+-        if local.is_file():
++        # A local directory image (`apptainer build --sandbox`) runs as is too: hosts
++        # without FUSE, such as gVisor sandboxes, cannot mount a SIF.
++        if local.is_file() or local.is_dir():
+             return str(local)
+         image = self.config.image
+         ref = image if "://" in image else f"docker://{image}"

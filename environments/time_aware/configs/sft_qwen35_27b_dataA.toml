@@ -1,0 +1,81 @@
+# Blog experiment 3: LoRA SFT of Qwen3.5-27B on rewritten Harness Forcing segments from MLS-Bench tasks outside Lite (data A).
+# Launch with scripts/time_aware/distill/run_sft.sh (data path, output dir, GPU count, max_steps on the command line).
+#
+# Trainer: UPSTREAM prime-rl (5bf34e439, Nov 24 2026), installed for training only by infra/time_aware/setup_prime_rl_sft.sh
+# at /tmp/mar_rl/prime-rl-sft. The pinned rollout install (9b1904e7d, Oct 13) cannot train Qwen3.5 with context parallelism:
+# its Ulysses CP crashes in backward (an Int tensor in a recomputed layer) and runs out of memory without checkpointing
+# (Nov 25 smokes). Upstream trained 3 steps at 16k tokens with CP 2 on 2 H100s (peak 55.7 GB). Config schema of that version.
+#
+# LoRA: rank 32 / alpha 64 on the modules of the Nov 14 step_60 adapter, which vLLM served (full attention q/k/v/o,
+# gated-delta-net in_proj_qkv/in_proj_z/out_proj, MLP gate/up/down); the eval server's max LoRA rank is 32.
+# One sample = one context segment; loss on assistant turns (reasoning, text, tool calls).
+# seq_len 262144 (Qwen3.5's context): forced segments reach ~190k tokens and a restart is the LAST turn of its segment, so
+# cutting long segments would drop exactly the restart decisions. Check memory with a 3-step smoke at full length first.
+# bf16 optimization: float32 kept fp32 copies of the frozen 27B weights (out of memory, Nov 25).
+
+output_dir = "/tmp/mar_rl/sft/dataA_v1"
+max_steps = 100
+
+[model]
+name = "/tmp/mar_rl/models/Qwen3.5-27B"
+seq_len = 262144
+cp = 4
+attn = "flash_attention_2"   # "auto" picks FA3 on H100, which is not installed; FA2 2.8.3 is
+optimization_dtype = "bfloat16"
+reduce_dtype = "bfloat16"
+
+[model.lora]
+rank = 32
+alpha = 64.0
+dropout = 0.0
+target_modules = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj",
+                  "in_proj_qkv", "in_proj_z", "out_proj"]
+
+[tokenizer]
+name = "/tmp/mar_rl/models/Qwen3.5-27B"
+
+[renderer]
+name = "qwen3.5"
+enable_thinking = true
+
+[data]
+seq_len = 262144
+batch_size = 4
+micro_batch_size = 1
+shuffle = true
+seed = 0
+
+[[data.source]]
+name = "dataA"
+dataset = "/tmp/mar_rl/sft/data/dataA_v1"
+split = "train"
+
+[val]
+interval = 10
+eval_on_start = true
+
+[val.data]
+seq_len = 262144
+batch_size = 4
+micro_batch_size = 1
+shuffle = false
+
+[[val.data.source]]
+name = "dataA-val"
+dataset = "/tmp/mar_rl/sft/data/dataA_v1"
+split = "validation"
+
+[optim]
+type = "adamw"
+lr = 1e-4
+
+[scheduler]
+type = "cosine"
+warmup_steps = 5
+min_lr = 1e-5
+
+[ckpt]
+interval = 10
+
+[deployment]
+num_train_gpus = 4

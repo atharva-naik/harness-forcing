@@ -1,0 +1,30 @@
+--- a/verifiers/v1/harnesses/utils/core.py	2026-10-30 16:33:45.909315980 -0400
++++ b/verifiers/v1/harnesses/utils/core.py	2026-10-30 16:33:45.913315966 -0400
+@@ -163,6 +163,7 @@
+ # to ~900 GB and exhausted a shared node (babel-v5-24, 2026-10-26). Output now goes to a temp file
+ # capped by RLIMIT_FSIZE (the command gets SIGXFSZ past it) and each command's address space is
+ # capped by RLIMIT_AS. Both apply to the command and its children only.
++FLUSH_MARKER = "[[TA_FLUSH]]"  # (MetaAutoResearcher patch) see run_chat_loop
+ BASH_MAX_OUTPUT_BYTES = int(os.environ.get("VF_BASH_MAX_OUTPUT_BYTES", 64 * 2**20))
+ BASH_MAX_MEMORY_BYTES = int(os.environ.get("VF_BASH_MAX_MEMORY_BYTES", 32 * 2**30))
+ 
+@@ -463,6 +464,19 @@
+             tool_message = bound_tool_message(tool_message)
+             messages.append(tool_message)
+             tool_result_tokens += estimated_tokens(str(tool_message["content"]))
++        # (MetaAutoResearcher patch) Agent-initiated flush: a tool whose result starts with
++        # FLUSH_MARKER asks the harness to drop the conversation and continue from the system
++        # prompt plus the original task and the tool's text (the agent's summary and a state
++        # card). Like compaction it starts a new branch; the sandbox is untouched.
++        flushed = next((m for m in reversed(messages[-len(message.tool_calls):])
++                        if m.get("role") == "tool" and isinstance(m.get("content"), str)
++                        and m["content"].startswith(FLUSH_MARKER)), None)
++        if flushed is not None:
++            text = flushed["content"][len(FLUSH_MARKER):].strip()
++            system = [m for m in messages if m.get("role") == "system"]
++            messages = [*system, compactor.with_task(messages, text)]
++            compactor.note_good(messages)
++            continue
+         if compactor.reached(completion, tool_result_tokens) and compactable(messages):
+             messages = await compactor.compact(messages)
+ 

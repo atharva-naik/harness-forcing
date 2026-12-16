@@ -1,0 +1,49 @@
+Bootstrap: docker
+From: python:3.12-slim
+
+%post
+    # Chalk (gVisor) build namespaces map only root, so apt can neither drop to its _apt user
+    # (setgroups is not permitted) nor open the base image's _apt-owned partial/ dirs. Run
+    # apt as root on fresh list/cache dirs; harmless on other clusters.
+    APT="-o APT::Sandbox::User=root -o Dir::State::Lists=/var/tmp/apt/lists -o Dir::Cache=/var/tmp/apt/cache"
+    mkdir -p /var/tmp/apt/lists/partial /var/tmp/apt/cache/archives/partial
+    apt-get $APT update && apt-get $APT install -y --no-install-recommends swi-prolog-nox curl ca-certificates procps && rm -rf /var/tmp/apt /var/lib/apt/lists/*
+    pip install --no-cache-dir uv numpy
+    # Rollout containers have no DNS, so the bash harness's PEP 723 chat program must
+    # resolve offline. These are its dependencies (verifiers CHAT_PROGRAM_SOURCE); rebuild
+    # the image if a verifiers update changes them.
+    mkdir -p /opt/wheels
+    pip download --no-cache-dir --dest /opt/wheels openai "mcp==2.0.0" httpx httpx2 tenacity certifi
+    # A PEP 503 "simple" index over those wheels; uv's default index points here.
+    python3 - <<'PYIDX'
+import os, re, collections
+root = "/opt/simple"; wheels = "/opt/wheels"
+by = collections.defaultdict(list)
+for f in sorted(os.listdir(wheels)):
+    name = re.split(r"-\d", f, 1)[0] if f.endswith(".tar.gz") else f.split("-")[0]
+    by[re.sub(r"[-_.]+", "-", name).lower()].append(f)
+os.makedirs(root, exist_ok=True)
+with open(f"{root}/index.html", "w") as idx:
+    idx.write("<html><body>\n")
+    for n, files in by.items():
+        os.makedirs(f"{root}/{n}", exist_ok=True)
+        with open(f"{root}/{n}/index.html", "w") as fh:
+            fh.write("<html><body>\n" + "".join(f'<a href="file:///opt/wheels/{f}">{f}</a><br/>\n' for f in files) + "</body></html>\n")
+        idx.write(f'<a href="{n}/">{n}</a><br/>\n')
+    idx.write("</body></html>\n")
+print(len(by), "projects indexed")
+PYIDX
+    swipl --version && python3 --version && uv --version && ls /opt/wheels | wc -l
+
+%environment
+    export UV_DEFAULT_INDEX=file:///opt/simple
+    export UV_FIND_LINKS=/opt/wheels
+    export UV_PYTHON_DOWNLOADS=never
+    export UV_PYTHON_PREFERENCE=only-system
+    # $HOME is not mounted on this cluster (apptainer.conf: mount home = no), so writes
+    # there land in a small tmpfs overlay; /tmp is disk-backed by the runtime's --workdir.
+    export UV_CACHE_DIR=/tmp/uv-cache
+    export XDG_CACHE_HOME=/tmp/xdg-cache
+
+%labels
+    purpose time-aware agent tasks; offline bash harness

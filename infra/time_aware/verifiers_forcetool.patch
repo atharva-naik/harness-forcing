@@ -1,0 +1,74 @@
+diff -ru a/verifiers/v1/harnesses/utils/compaction.py b/verifiers/v1/harnesses/utils/compaction.py
+--- a/verifiers/v1/harnesses/utils/compaction.py	2026-11-21 07:25:17.536606797 +0000
++++ b/verifiers/v1/harnesses/utils/compaction.py	2026-11-21 07:25:17.575781048 +0000
+@@ -203,9 +203,9 @@
+     def note_good(self, messages: list[dict]) -> None:
+         self.last_good = len(messages)
+ 
+-    async def complete(self, messages: list[dict]):
++    async def complete(self, messages: list[dict], tool_choice=None):
+         try:
+-            completion = await chat(self.client, self.model, messages, self.tools)
++            completion = await chat(self.client, self.model, messages, self.tools, tool_choice=tool_choice)
+         except APIStatusError as error:
+             if (
+                 not self.enabled
+@@ -233,7 +233,7 @@
+ 
+         messages = await self.compact(messages)
+         try:
+-            completion = await chat(self.client, self.model, messages, self.tools)
++            completion = await chat(self.client, self.model, messages, self.tools, tool_choice=tool_choice)
+         except APIStatusError as error:
+             # The rebuilt conversation is sized to fit, so this is out of moves.
+             if is_context_overflow(error):
+diff -ru a/verifiers/v1/harnesses/utils/core.py b/verifiers/v1/harnesses/utils/core.py
+--- a/verifiers/v1/harnesses/utils/core.py	2026-11-21 07:25:17.536377893 +0000
++++ b/verifiers/v1/harnesses/utils/core.py	2026-11-21 07:25:17.575626729 +0000
+@@ -169,6 +169,36 @@
+ # continues. The task's interception hook rewrites it with the reason (e.g. submit not yet accepted).
+ CONTINUE_MARKER = "[[TA_CONTINUE]] [harness] You ended your turn without a tool call; the episode continues."
+ CONTINUE_MAX = int(os.environ.get("TA_CONTINUE_ON_TEXT", "0") or 0)
++# (MetaAutoResearcher patch) Harness Forcing, forced tool calls: a tool result containing
++# [[TA_FORCE_TOOL:<name>]] makes the next model call use tool_choice=<name>. The marker is removed
++# before the model sees the result, so the forced turn (reasoning and arguments) is the model's own and
++# no instruction appears in the conversation.
++FORCE_TOOL_PREFIX = "[[TA_FORCE_TOOL:"
++
++
++def _forced_tool(messages: list[dict], tools: list[dict] | None) -> dict | None:
++    """Strip force markers from the tool results after the last assistant turn; the tool they name."""
++    name = None
++    for m in reversed(messages):
++        if m.get("role") == "assistant":
++            break
++        c = m.get("content")
++        if m.get("role") != "tool" or not isinstance(c, str) or FORCE_TOOL_PREFIX not in c:
++            continue
++        while FORCE_TOOL_PREFIX in c:
++            i = c.index(FORCE_TOOL_PREFIX)
++            j = c.find("]]", i)
++            if j < 0:
++                break
++            name = name or c[i + len(FORCE_TOOL_PREFIX):j]
++            c = (c[:i] + c[j + 2:]).rstrip()
++        m["content"] = c
++    if not name:
++        return None
++    names = [t.get("function", {}).get("name", "") for t in tools or []]
++    match = next((n for n in names if n == name), None) or next(
++        (n for n in names if n.endswith("__" + name) or n.endswith("_" + name) or n.endswith("." + name)), None)
++    return {"type": "function", "function": {"name": match}} if match else None
+ BASH_MAX_OUTPUT_BYTES = int(os.environ.get("VF_BASH_MAX_OUTPUT_BYTES", 64 * 2**20))
+ BASH_MAX_MEMORY_BYTES = int(os.environ.get("VF_BASH_MAX_MEMORY_BYTES", 32 * 2**30))
+ 
+@@ -400,7 +430,8 @@
+     continues = 0
+     while True:
+         try:
+-            completion, messages = await compactor.complete(messages)
++            forced = _forced_tool(messages, compactor.tools)  # (MetaAutoResearcher patch)
++            completion, messages = await compactor.complete(messages, tool_choice=forced)
+         except APIStatusError as error:
+             # Without compaction (off, or on with no discoverable window to compact
+             # against), context exhaustion is a budget limit, not a crash: end the run

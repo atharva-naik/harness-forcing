@@ -2,6 +2,8 @@
 
 Code for the blog post [Harness Forcing: A new axis for self-distillation](https://atharva-naik.github.io/blog/harness-forcing/)
 (Naik, Helff, Kapoor, Gandhi, Zhang, Svegliato, Rose and Mortensen, 2026).
+The student adapter is on Hugging Face:
+[atharva-naik-1/harness-forcing-qwen3.5-27b-student](https://huggingface.co/atharva-naik-1/harness-forcing-qwen3.5-27b-student).
 
 Harness Forcing teaches a model a behavior it does not show on its own. When a trigger fires, computed only from the
 agent's own context by a rule or by an LLM judge, the harness forces the behavior: it requires a specific tool call, or
